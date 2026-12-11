@@ -1,0 +1,49 @@
+---
+title: "Title"
+author: "Luke Pickard"
+date: "`r format(Sys.Date(), '%B %d, %Y')`"
+output: html_document
+---
+
+A comprehensive, step-by-step walkthrough for conducting a GWAS analysis using the provided test data. 
+
+Step 0 Dependencies and Setup
+```{r setup, message = FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+
+library(tidyverse)
+library(here)
+library(rMVP)
+library(parallel)
+
+#Path to genotypes
+GENOTYPE_FILE <- here("Inputs", "African_SNPs.hmp.txt")
+#Path to phenotypes
+PHENOTYPE_FILE <- here("Inputs", "Phenotype_African.txt")
+```
+
+If not using openBLAS, ignore this chunk.
+```{r}
+AVAILABLE_CORES <- parallel::detectCores()
+```
+If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment vasriable to AVAILABLE_CORES
+
+Step 1 Preparing Inputs
+Step 1.1 Preparing Genotype Files
+Step 1.2 Preparing Phenotype Files
+Step 1.3 Quality Control
+Step 1.3.1 Filter SNPs to MAF <0.05
+Step 1.3.2 Handle Missing Data
+
+Step 2 Running GWAS
+Step 2.1 Load input datya into rMVP
+Step 2.2 Incorporate covariates as needed
+
+Step 3 Interperent Results
+Manhattan and QQ plots using test data.
+Significant SNPs identified in the analysis.
+
+Describe:
+▪ How to identify significant SNPs from Manhattan plots.
+▪ Insights from QQ plots (e.g., inflation or correction of p-values).
+▪ How to link significant loci to candidate genes based on provided literature or annotations (bonus).
