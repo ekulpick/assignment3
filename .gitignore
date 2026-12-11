@@ -3,4 +3,6 @@
 .RData
 .Ruserdata
 Inputs/
+Outputs/
+Results/
 assignment3.Rproj

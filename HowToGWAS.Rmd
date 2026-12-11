@@ -16,34 +16,374 @@ library(here)
 library(rMVP)
 library(parallel)
 
+
 #Path to genotypes
 GENOTYPE_FILE <- here("Inputs", "African_SNPs.hmp.txt")
 #Path to phenotypes
 PHENOTYPE_FILE <- here("Inputs", "Phenotype_African.txt")
+
+WORK_DIR <- here("Outputs")
+
+RESULTS_DIR <- here("Results")
+
+# Create the work folder if needed
+dir.create(WORK_DIR, showWarnings = FALSE, recursive = TRUE)
+# Create the results folder if needed
+dir.create(RESULTS_DIR, showWarnings = FALSE, recursive = TRUE)
+ 
+# Keep only SNPs with a minor allele frequency of at least this value
+MAF_MIN <- 0.05
+# Drop SNPs with more than this fraction of missing genotype calls
+MISS_MAX <- 0.20
+# Number of principal components used as covariates in the GWAS
+N_PCS <- 3
+
 ```
 
 If not using openBLAS, ignore this chunk.
 ```{r}
 AVAILABLE_CORES <- parallel::detectCores()
 ```
-If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment vasriable to AVAILABLE_CORES
+If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment variable to AVAILABLE_CORES
 
 Step 1 Preparing Inputs
-Step 1.1 Preparing Genotype Files
-Step 1.2 Preparing Phenotype Files
+Step 1.1 Preparing Genotype and Phenotype Files
+```{r format-inputs}
+# Define mvp.data prefix
+MVP_PREFIX <- file.path(WORK_DIR, "mvp.hmp")
+
+# Convert input files to rMVP formats
+MVP.Data(fileHMP=GENOTYPE_FILE,
+         filePhe=PHENOTYPE_FILE,
+         sep.phe="\t",
+         SNP.impute = NULL,
+         fileKin=FALSE,
+         filePC=FALSE,
+         out=file.path(MVP_PREFIX)
+         )
+```
+Step 1.2 Load Data
+```{r}
+# Open the matrix
+genotype <- attach.big.matrix(paste0(MVP_PREFIX, ".geno.desc"))
+# Read the SNP map
+snp_map <- read.table(paste0(MVP_PREFIX, ".geno.map"), header = TRUE)
+# Read the phenotype table
+phenotype <- read.table(paste0(MVP_PREFIX, ".phe"), header = TRUE)
+
+stopifnot("Expected one genotype column per SNP in the map" =
+            ncol(genotype) == nrow(snp_map))
+
+dim(genotype)
+
+```
 Step 1.3 Quality Control
 Step 1.3.1 Filter SNPs to MAF <0.05
 Step 1.3.2 Handle Missing Data
+```{r}
+# Number of individuals (rows)
+n_ind <- nrow(genotype)
 
-Step 2 Running GWAS
-Step 2.1 Load input datya into rMVP
-Step 2.2 Incorporate covariates as needed
+# Number of snps (colums)
+n_snp <- ncol(genotype)
 
+# Load SNPs into memory in chunks that fit
+CHUNK_SIZE <- 5000
+chunk_starts <- seq(from = 1, to = n_snp, by = CHUNK_SIZE)
+
+# Function runs once per chunk and collects the results
+snp_stats <- map(chunk_starts, function(start) {
+  # Last column of this chunk
+  end <- min(start + CHUNK_SIZE - 1, n_snp)
+  # Copy into a normal matrix
+  chunk <- genotype[, start:end, drop = FALSE]
+  # Build a table with one row per SNP
+  tibble(
+    snp_index = start:end,                  # column number in the genotype matrix
+    missing_rate = colMeans(is.na(chunk)),  # fraction of NA calls per SNP
+    alt_freq = colMeans(chunk, na.rm = TRUE) / 2  # mean of 0/1/2 coding / 2
+  )
+}) %>%
+  # Stack the per-chunk tables into one table
+  list_rbind() %>%
+  # Minor allele frequency = frequency of whichever allele is rarer
+  mutate(maf = pmin(alt_freq, 1 - alt_freq))
+# Plot the MAF distribution
+ggplot(snp_stats, aes(x = maf)) +
+  # Draw a histogram with 50 bars
+  geom_histogram(bins = 50) +
+  # Dashed vertical line at the MAF cutoff
+  geom_vline(xintercept = MAF_MIN, linetype = "dashed") +
+  # Axis labels
+  labs(x = "Minor allele frequency", y = "Number of SNPs")
+```
+```{r qc-filter}
+# Prefix for the QC-filtered files
+QC_PREFIX <- file.path(WORK_DIR, "mvp.qc")
+ 
+# Find the column numbers of SNPs that pass both filters
+keep <- snp_stats %>%
+  # Keep SNPs above the MAF cutoff and below the missingness cutoff
+  filter(maf >= MAF_MIN, missing_rate <= MISS_MAX) %>%
+  # Return just the column numbers as a vector
+  pull(snp_index)
+ 
+# Report how many SNPs survived
+cat("Keeping", length(keep), "of", n_snp, "SNPs\n")
+ 
+# Write the passing SNPs to a new file-backed matrix
+genotype_qc <- deepcopy(
+  genotype,                          # matrix to copy from
+  cols = keep,                       # copy only the SNPs that passed QC
+  backingfile = "mvp.qc.geno.bin",   # name of the new data file
+  descriptorfile = "mvp.qc.geno.desc",  # name of its descriptor file
+  backingpath = WORK_DIR             # folder to save both in
+)
+ 
+# Save the matching rows of the map so it stays aligned with the genotypes
+write.table(
+  snp_map[keep, ],                    # only the SNPs that passed QC
+  paste0(QC_PREFIX, ".geno.map"),     # output file name
+  quote = FALSE,                      # no quotation marks in the file
+  row.names = FALSE,                  # no row numbers in the file
+  sep = "\t"                          # tab separated
+)
+ 
+# Copy the individual list and phenotypes (QC did not change them)
+file.copy(
+  from = paste0(MVP_PREFIX, c(".geno.ind", ".phe")),  # original files
+  to = paste0(QC_PREFIX, c(".geno.ind", ".phe")),     # QC-prefixed copies
+  overwrite = TRUE                                    # replace older copies
+)
+```
+ 
+
+ 
+```{r qc-impute}
+# Prefix for the imputed files
+IMP_PREFIX <- file.path(WORK_DIR, "mvp.imp")
+ 
+# TRUE if any SNP that passed QC still has a missing call
+# (snp_index equals the row position in snp_stats, so [keep] picks those SNPs)
+has_missing <- any(snp_stats$missing_rate[keep] > 0)
+ 
+# Only impute when there is something to impute
+if (has_missing) {
+  # Fill each remaining missing call with the SNP's major allele
+  MVP.Data.impute(
+    mvp_prefix = QC_PREFIX,  # input: QC-filtered data
+    out = IMP_PREFIX,        # output prefix
+    method = "Major",        # impute with the most common genotype
+    ncpus = AVAILABLE_CORES  # number of threads to use
+  )
+ 
+  # Copy the map, individual list and phenotypes so the imputed set is complete
+  for (suffix in c(".geno.map", ".geno.ind", ".phe")) {
+    # Copy one file from the QC prefix to the imputed prefix
+    file.copy(
+      from = paste0(QC_PREFIX, suffix),   # source file
+      to = paste0(IMP_PREFIX, suffix),    # destination file
+      overwrite = TRUE                    # replace an older copy
+    )
+  }
+ 
+  # Use the imputed files from here on
+  GENO_PREFIX <- IMP_PREFIX
+} else {
+  # Explain in the log why imputation was skipped
+  message("No missing genotypes left after QC, so imputation was skipped.")
+ 
+  # Use the QC-filtered files from here on
+  GENO_PREFIX <- QC_PREFIX
+}
+```
+
+```{r covariates}
+# Run PCA on the QC-filtered genotypes and save the top PCs
+MVP.Data.PC(
+  filePC = TRUE,           # TRUE = calculate PCs from the genotypes
+  mvp_prefix = GENO_PREFIX,# input genotype files
+  out = GENO_PREFIX,       # output prefix (creates .pc.bin and .pc.desc)
+  pcs.keep = 5,            # number of PCs to store
+  cpu = AVAILABLE_CORES    # number of threads to use
+)
+ 
+# Calculate the VanRaden kinship matrix and save it
+MVP.Data.Kin(
+  fileKin = TRUE,          # TRUE = calculate kinship from the genotypes
+  mvp_prefix = GENO_PREFIX,# input genotype files
+  out = GENO_PREFIX,       # output prefix (creates .kin.bin and .kin.desc)
+  cpu = AVAILABLE_CORES    # number of threads to use
+)
+ 
+# Load the PCs from disk
+pcs <- attach.big.matrix(paste0(GENO_PREFIX, ".pc.desc"))
+# Load the kinship matrix from disk
+kinship <- attach.big.matrix(paste0(GENO_PREFIX, ".kin.desc"))
+ 
+# Put the first two PCs in a table for plotting
+pc_df <- tibble(PC1 = pcs[, 1], PC2 = pcs[, 2])
+ 
+# Plot PC1 against PC2 to look for population structure
+pca_plot <- ggplot(pc_df, aes(x = PC1, y = PC2)) +
+  # One point per individual
+  geom_point(alpha = 0.7) +
+  # Axis labels
+  labs(x = "PC1", y = "PC2")
+ 
+# Show the plot in the report
+pca_plot
+ 
+# Save the plot to the results folder
+ggsave(
+  filename = file.path(RESULTS_DIR, "PCA_PC1_PC2.png"),  # output file
+  plot = pca_plot,                                        # plot to save
+  width = 6, height = 5, dpi = 300                        # size in inches, resolution
+)
+```
+
+```{r load-gwas-data}
+# Open the QC-filtered genotype matrix (imputed if imputation was needed)
+genotype_gwas <- attach.big.matrix(paste0(GENO_PREFIX, ".geno.desc"))
+# Read the matching SNP map
+snp_map_gwas <- read.table(paste0(GENO_PREFIX, ".geno.map"), header = TRUE)
+# Read the matching phenotype table
+phenotype_gwas <- read.table(paste0(GENO_PREFIX, ".phe"), header = TRUE)
+ 
+# Confirm the genotype columns and map rows still line up
+stopifnot("Genotype columns and map rows differ" =
+            ncol(genotype_gwas) == nrow(snp_map_gwas))
+```
+ 
+### Step 2.2: Run the models with covariates
+ 
+```{r gwas, results = "hide"}
+# Run GLM, MLM and FarmCPU and write plots and tables to the results folder
+mvp_results <- MVP(
+  phe = phenotype_gwas[, 1:2],       # individual ID + first trait (change 2 for another trait)
+  geno = genotype_gwas,              # genotype matrix
+  map = snp_map_gwas,                # SNP positions
+  K = kinship,                       # kinship matrix (random effect in MLM)
+  CV.GLM = pcs[, 1:N_PCS],           # PCs as covariates in GLM
+  CV.MLM = pcs[, 1:N_PCS],           # PCs as covariates in MLM
+  CV.FarmCPU = pcs[, 1:N_PCS],       # PCs as covariates in FarmCPU
+  method = c("GLM", "MLM", "FarmCPU"),  # models to run
+  threshold = 0.05,                  # genome-wide level, Bonferroni-adjusted by rMVP
+  ncpus = AVAILABLE_CORES,           # number of threads to use
+  file.output = TRUE,                # write plots and tables to disk
+  file.type = "jpg",                 # image format for the plots
+  dpi = 300,                         # image resolution
+  outpath = RESULTS_DIR              # folder for the outputs
+)
+```
+ 
+```{r gwas-output-files}
+# Show the objects stored in the results (check the names used in Step 3)
+names(mvp_results)
+ 
+# List the files rMVP wrote (their names include the trait and model)
+list.files(RESULTS_DIR)
+```
 Step 3 Interperent Results
 Manhattan and QQ plots using test data.
+```{r show-plots, out.width = "100%"}
+# Find the Manhattan plot files rMVP wrote
+manhattan_files <- list.files(
+  RESULTS_DIR,                  # folder to search
+  pattern = "Manhattan.*\\.jpg$",  # file names containing "Manhattan"
+  full.names = TRUE             # return full paths
+)
+# Find the QQ plot files rMVP wrote
+qq_files <- list.files(
+  RESULTS_DIR,                  # folder to search
+  pattern = "QQplot.*\\.jpg$",  # file names containing "QQplot"
+  full.names = TRUE             # return full paths
+)
+ 
+# Display all the plots in the report
+knitr::include_graphics(c(manhattan_files, qq_files))
+```
 Significant SNPs identified in the analysis.
+```{r significant-snps}
+# Bonferroni cutoff: 0.05 divided by the number of SNPs tested
+bonferroni <- 0.05 / nrow(snp_map_gwas)
+ 
+# Take the p-value column (the last column) from one rMVP result matrix
+get_p <- function(results) {
+  # With one trait, the last column is the p-value
+  results[, ncol(results)]
+}
+ 
+# Combine the SNP map and the p-values from each model
+gwas_tbl <- snp_map_gwas %>%
+  # Convert the data frame to a tibble
+  as_tibble() %>%
+  # Rename the first three columns by position
+  rename(snp = 1, chr = 2, pos = 3) %>%
+  # Add one p-value column per model
+  mutate(
+    chr = as.character(chr),                     # text, so it can join to annotations
+    p_glm = get_p(mvp_results$glm.results),      # GLM p-values
+    p_mlm = get_p(mvp_results$mlm.results),      # MLM p-values
+    p_farmcpu = get_p(mvp_results$farmcpu.results)  # FarmCPU p-values
+  )
+ 
+# Keep the SNPs that pass the cutoff in at least one model
+sig_snps <- gwas_tbl %>%
+  # Significant in GLM, MLM or FarmCPU
+  filter(p_glm < bonferroni | p_mlm < bonferroni | p_farmcpu < bonferroni) %>%
+  # Most significant (by MLM) first
+  arrange(p_mlm)
+ 
+# Save the table to the results folder
+write_csv(sig_snps, file.path(RESULTS_DIR, "significant_snps.csv"))
+ 
+# Show the table in the report
+sig_snps
+```
+**How to identify significant SNPs on a Manhattan plot.** Each point is a SNP, with genomic position on the x-axis and −log10(p) on the y-axis, so smaller p-values sit higher. SNPs above the horizontal threshold line (Bonferroni, 0.05 / number of SNPs) are significant. A peak of several neighbouring SNPs is more convincing than a single isolated point, because linkage disequilibrium means a real signal pulls nearby SNPs up with it.
 
-Describe:
-▪ How to identify significant SNPs from Manhattan plots.
-▪ Insights from QQ plots (e.g., inflation or correction of p-values).
-▪ How to link significant loci to candidate genes based on provided literature or annotations (bonus).
+**How to read a QQ plot.** The plot compares observed −log10(p) with what is expected if no SNP were associated. Points that follow the diagonal and lift off only at the far right tail indicate good control with a few true associations. Early, widespread lifting above the diagonal indicates inflation, usually from uncorrected population structure or relatedness, which more PCs or a kinship matrix should reduce. Points sitting below the diagonal suggest over-correction. Lambda close to 1 means well-calibrated p-values. Comparing the GLM and MLM QQ plots shows how much the kinship matrix corrects.
+
+### Step 3.4: Link significant loci to candidate genes (bonus)
+ 
+This chunk has `eval = FALSE` because it needs an annotation file. Set `ANNOTATION_FILE` to the GFF file from the Figshare project or the literature before running it.
+ 
+```{r candidate-genes, eval = FALSE}
+# Path to the gene annotation file (GFF3 format)
+ANNOTATION_FILE <- here(DATA_DIR, "annotation.gff3")
+# Distance either side of a gene to search (base pairs); base this on LD decay
+WINDOW_BP <- 50000
+ 
+# Read the annotation file
+genes <- read_tsv(
+  ANNOTATION_FILE,                 # path to the GFF3 file
+  comment = "#",                   # skip header lines starting with #
+  col_names = c("chr", "source", "type", "start", "end",
+                "score", "strand", "phase", "attributes"),  # standard GFF3 columns
+  col_types = cols(.default = "c") # read everything as text first
+) %>%
+  # Keep only gene features
+  filter(type == "gene") %>%
+  # Convert positions to numbers and add the search window around each gene
+  mutate(
+    start = as.numeric(start),                  # gene start as a number
+    end = as.numeric(end),                      # gene end as a number
+    window_start = start - WINDOW_BP,           # window start
+    window_end = end + WINDOW_BP,               # window end
+    gene_id = str_extract(attributes, "(?<=ID=)[^;]+")  # text after ID= up to ;
+  )
+ 
+# Match each significant SNP to genes whose window contains it
+candidates <- sig_snps %>%
+  # Join on same chromosome and SNP position inside the gene window
+  inner_join(genes, by = join_by(chr, between(pos, window_start, window_end))) %>%
+  # Keep the useful columns
+  select(snp, chr, pos, p_mlm, p_farmcpu, gene_id, start, end)
+ 
+# Save the candidate gene table
+write_csv(candidates, file.path(RESULTS_DIR, "candidate_genes.csv"))
+ 
+# Show the table in the report
+candidates
+```
