@@ -4,10 +4,10 @@ Assignment 3: GWAS
 
 Dataset Source:
 
-• Paper: "Genome-Wide Association Analyses Reveal the Genetic Basis of Symbiotic Nitrogen Fixation in African Soybean"\
-• Data: Figshare Dataset
+• Paper: ["Genome-Wide Association Analyses Reveal the Genetic Basis of Symbiotic Nitrogen Fixation in African Soybean"](https://doi.org/10.1007/s00122-019-03499-7)\
+• Data: [Figshare Dataset](https://figshare.com/projects/Genome-Wide_Association_Analyses_Reveal_the_Genetic_Basis_of_Symbiotic_Nitrogen_Fixation_in_African_Soybean/65885)
 
-Download the genotype data: "African_SNPs.hmp.text" and the phenotype data: "Phenotype_African.txt". A subset of this data is already included in the repo as "example.hmp.txt" and "example_phenotypes.txt"
+Download the genotype data: ["African_SNPs.hmp.text"](https://figshare.com/ndownloader/files/16115897) and the phenotype data: ["Phenotype_African.txt"](https://figshare.com/ndownloader/files/16115900). A subset of this data is already included in the repo as "example.hmp.txt" and "example_phenotypes.txt"
 
 #### Tools and Environment Setup:
 
@@ -133,7 +133,7 @@ manhattan_files <- list.files(  # can replace "Manhattan" with other types of fi
 ##### Chunk 4.3 is our main result: Significant SNPs identified from the data
 
 | snp | chr | position | traits | p_glm | p_mlm | p_farmcpu |
-|-----------|-----------|-----------|-----------|-----------|-----------|-----------|
+|----|----|----|----|----|----|----|
 | 39775473 | 19 | 39775473 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |
 | 39775479 | 19 | 39775479 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |
 | 39775491 | 19 | 39775491 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |

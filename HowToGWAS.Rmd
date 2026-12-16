@@ -9,7 +9,7 @@ output: html_document
 
 ## Step 0 Dependencies and Setup
 
-We need a few things before we can get started. Install
+We need a few things before we can get started. Install R and Rstudio if you don't already have them. Then open this file in Rstudio. The default dataset here is just chromosome 19 from the larger dataset linked in the README. Be sure to switch to the larger dataset in chunk 0 if desired.
 
 ```{r setup, message = FALSE}
 knitr::opts_chunk$set(echo = TRUE)
@@ -60,6 +60,20 @@ N_PCS <- 3
 
 # Number of CPU cores available to use
 AVAILABLE_CORES <- parallel::detectCores()
+
+# Download datasets as needed
+phenotypeurl <- "https://figshare.com/ndownloader/files/16115900"
+phenotypedest <- here("Inputs", "Phenotype_African.txt")
+genotypeurl <- "https://figshare.com/ndownloader/files/16115897"
+genotypedest <- here("Inputs", "African_SNPs.hmp.txt")
+
+# Only download if we don't already have the file
+if (!file.exists(phenotypedest)) {
+  download.file(phenotypeurl, destfile = phenotypedest, mode = "wb")
+} else print("Phenotypes already downloaded")
+if (!file.exists(genotypedest)) {
+  download.file(genotypeurl, destfile = genotypedest, mode = "wb")
+} else print("Genotypes already downloaded")
 ```
 
 ## Step 1 Preparing Inputs
