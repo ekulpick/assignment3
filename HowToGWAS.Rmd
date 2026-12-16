@@ -510,4 +510,8 @@ write_csv(candidates_by_gene, file.path(RESULTS_DIR, "candidates_by_genes.csv"))
 # Show the table in the report
 candidates_by_gene
 
+candidate_gene_ids <- candidates_by_gene$gene_id
+
+print(candidate_gene_ids)
+
 ```
