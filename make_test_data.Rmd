@@ -1,0 +1,33 @@
+---
+title: "make_test_data"
+output: html_document
+---
+```{r make-test-data, eval = FALSE}
+# Read the full genotype file
+hmp <- read_tsv(
+  here("Inputs", "African_SNPs.hmp.txt"),  # path to the full hapmap file
+  col_types = cols(.default = "c"),        # read every column as text
+  na = character()                         # no automatic NAs, so the file is unchanged
+)
+ 
+# Print the chromosome labels so the filter below uses the right one
+unique(hmp$chrom)
+ 
+# Keep the SNPs on one chromosome (every individual column is kept)
+test_hmp <- hmp %>%
+  # Change "1" to match the labels printed above (e.g. "chr1")
+  filter(chrom == "1")
+ 
+# Create the TestData folder
+dir.create(here("TestData"), showWarnings = FALSE)
+ 
+# Save the subset under the same file name as the full file
+write_tsv(test_hmp, here("TestData", "African_SNPs.hmp.txt"))
+ 
+# Copy the phenotype file into TestData (the individuals are unchanged)
+file.copy(
+  from = here("Inputs", "Phenotype_African.txt"),  # original phenotype file
+  to = here("TestData", "Phenotype_African.txt"),  # copy used by the test run
+  overwrite = TRUE                                 # replace an older copy
+)
+```

@@ -5,23 +5,33 @@ date: "`r format(Sys.Date(), '%B %d, %Y')`"
 output: html_document
 ---
 
-A comprehensive, step-by-step walkthrough for conducting a GWAS analysis using the provided test data.
+# A comprehensive, step-by-step walkthrough for conducting a GWAS analysis using the provided test data.
 
-Step 0 Dependencies and Setup
+## Step 0 Dependencies and Setup
+
+We need a few things before we can get started. Install
 
 ```{r setup, message = FALSE}
 knitr::opts_chunk$set(echo = TRUE)
 
+# Uncomment to install packages
+#install.packages("tidyverse")
+#install.packages("here")
+#install.packages("rMVP")
+
+# Load packages
 library(tidyverse)
 library(here)
 library(rMVP)
-library(parallel)
 
 
-# Path to genotypes, put your desired input file into the inputs folder and edit the variable to the correct file name
-GENOTYPE_FILE <- here("Inputs", "African_SNPs.hmp.txt")
-# Path to phenotypes, put your desired phenotype file into the inputs folder and edit the variable to the correct file name
-PHENOTYPE_FILE <- here("Inputs", "Phenotype_African.txt")
+# Default is set to TestData, be sure to switch to Inputs to use the larger dataset.
+# Path to genotypes, put your desired input file into the inputs folder and edit the variable to the correct directory and file name
+GENOTYPE_FILE <- here("TestData", "African_SNPs.hmp.txt")
+# Path to phenotypes, put your desired phenotype file into the inputs folder and edit the variable to the correct directory and file name
+PHENOTYPE_FILE <- here("TestData", "Phenotype_African.txt")
+
+
 # Path to the gene annotation file (GFF3 format), put your desired annotation file here
 ANNOTATION_FILE <- here("Inputs", "glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz")
 
@@ -30,6 +40,7 @@ ANNOTATION_FILE <- here("Inputs", "glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gf
 WORK_DIR <- here("Outputs")
 # Path to results files
 RESULTS_DIR <- here("Results")
+
 # Create missing directories
 # Create the work folder if needed
 dir.create(WORK_DIR, showWarnings = FALSE, recursive = TRUE)
@@ -44,13 +55,16 @@ MISS_MAX <- 0.20
 # Number of principal components used as covariates in the GWAS
 N_PCS <- 3
 
-# Number of CPU cores to work on
+# Number of CPU cores available to use
 AVAILABLE_CORES <- parallel::detectCores()
 ```
 
-If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment variable to the value of AVAILABLE_CORES
+## Step 1 Preparing Inputs
 
-Step 1 Preparing Inputs Step 1.1 Preparing Genotype and Phenotype Files
+### Step 1.1 Clean Inputs
+
+The sample IDs in Phenotype_African.txt don't match the ones in AfricanSNPs.hmp.txt, so we need to fix that before anything else.
+
 ```{r clean-inputs}
 # Function to remove "TGx " from phenotype file so it will agree with genotype file
 clean_ids <- function(x) {
@@ -87,8 +101,11 @@ setdiff(phenotype_clean$Sample, geno_ids)
 
 # Save as a tab-separated file, writing missing values as "NA"
 write_tsv(phenotype_clean, PHENOTYPE_CLEAN, na = "NA")
-
 ```
+
+If the output here is anything but character (0) there may be a different problem.
+
+### Step 1.2 Format inputs for MVP
 
 ```{r format-inputs}
 # Define mvp.data prefix
@@ -105,14 +122,14 @@ MVP.Data(fileHMP=GENOTYPE_FILE,       # Set to our downloaded genotype data
          )
 ```
 
-Step 1.2 Load Data
+### Step 1.3 Read Data
 
 ```{r}
-# Open the matrix
+# Read genotype matrix
 genotype <- attach.big.matrix(paste0(MVP_PREFIX, ".geno.desc"))
-# Read the SNP map
+# Read SNP map
 snp_map <- read.table(paste0(MVP_PREFIX, ".geno.map"), header = TRUE)
-# Read the phenotype table
+# Read phenotype table
 phenotype <- read.table(paste0(MVP_PREFIX, ".phe"), header = TRUE)
 # Error out if we get mismatches
 stopifnot("Expected one genotype column per SNP in the map" =
@@ -122,7 +139,9 @@ dim(genotype)
 
 ```
 
-Step 1.3 Quality Control Step 1.3.1 Filter SNPs to MAF \<0.05 Step 1.3.2 Handle Missing Data
+## Step 2 Quality Control and Covariates
+
+### Step 2.1 Attach MAF and Missing Rate to SNPs
 
 ```{r snp-stats}
 # Number of individuals (rows)
@@ -161,6 +180,8 @@ ggplot(snp_stats, aes(x = maf)) +
   # Axis labels
   labs(x = "Minor allele frequency", y = "Number of SNPs")
 ```
+
+### Step 2.2 Filter SNPs to MAF \<0.05 and Missing Rate less than 0.2
 
 ```{r qc-filter}
 # Prefix for the QC-filtered files
@@ -202,6 +223,8 @@ file.copy(
 )
 ```
 
+### Step 2.3 Impute Missing Data (Optional)
+
 ```{r qc-impute}
 # Prefix for the imputed files
 IMP_PREFIX <- file.path(WORK_DIR, "mvp.imp")
@@ -240,6 +263,8 @@ if (has_missing) {
   GENO_PREFIX <- QC_PREFIX
 }
 ```
+
+### Step 2.4 Calculate PCs and Kinship Covariates
 
 ```{r covariates}
 # Run PCA on the QC-filtered genotypes and save the top PCs
@@ -292,6 +317,10 @@ ggsave(
 )
 ```
 
+## Step 3 Do the GWAS
+
+### Step 3.1 Load data for GWAS
+
 ```{r load-gwas-data}
 # Open the QC-filtered genotype matrix (imputed if imputation was needed)
 genotype_gwas <- attach.big.matrix(paste0(GENO_PREFIX, ".geno.desc"))
@@ -305,7 +334,7 @@ stopifnot("Genotype columns and map rows differ" =
             ncol(genotype_gwas) == nrow(snp_map_gwas))
 ```
 
-### Step 2.2: Run the models with covariates
+### Step 3.2 Run the models for each trait
 
 ```{r gwas, results = "hide"}
 # Run GLM, MLM and FarmCPU and write plots and tables to the results folder
@@ -331,6 +360,10 @@ for(i in 2:ncol(phenotype_gwas)){
   )}
 ```
 
+## Step 4 Capture Output
+
+### Step 4.1 List MVP Output
+
 ```{r gwas-output-files}
 # Show the objects stored in the results
 names(mvp_results)
@@ -339,7 +372,7 @@ names(mvp_results)
 list.files(RESULTS_DIR)
 ```
 
-Step 3 Interperent Results Manhattan and QQ plots using test data.
+### Step 4.2 Make Manhattan and QQ Plots
 
 ```{r show-plots, out.width = "100%"}
 # Find the Manhattan plot files rMVP wrote
@@ -364,7 +397,7 @@ phe_dist <- list.files(
 knitr::include_graphics(c(manhattan_files, qq_files, phe_dist))
 ```
 
-Significant SNPs identified in the analysis.
+### 4.3 Identify Significant SNPs
 
 ```{r significant-snps}
 # Bonferroni cutoff: 0.05 divided by the number of SNPs tested
@@ -423,13 +456,11 @@ write_csv(sig_snps, file.path(RESULTS_DIR, "significant_snps.csv"))
 sig_snps
 ```
 
-**How to identify significant SNPs on a Manhattan plot.** Each point is a SNP, with genomic position on the x-axis and −log10(p) on the y-axis, so smaller p-values sit higher. SNPs above the horizontal threshold line (Bonferroni, 0.05 / number of SNPs) are significant. A peak of several neighbouring SNPs is more convincing than a single isolated point, because linkage disequilibrium means a real signal pulls nearby SNPs up with it.
+## Step 5 Link significant loci to candidate genes (bonus)
 
-**How to read a QQ plot.** The plot compares observed −log10(p) with what is expected if no SNP were associated. Points that follow the diagonal and lift off only at the far right tail indicate good control with a few true associations. Early, widespread lifting above the diagonal indicates inflation, usually from uncorrected population structure or relatedness, which more PCs or a kinship matrix should reduce. Points sitting below the diagonal suggest over-correction. Lambda close to 1 means well-calibrated p-values. Comparing the GLM and MLM QQ plots shows how much the kinship matrix corrects.
+### Step 5.1 Get annotation file
 
-### Step 3.4: Link significant loci to candidate genes (bonus)
-
-This chunk has `eval = FALSE` because it needs an annotation file. Set `ANNOTATION_FILE` to the GFF file from the Figshare project or the literature before running it.
+I used the gene sizes in the provided genotype data to guess which assembly to use here. This chunk will download it for you if it's not downloaded already.
 
 ```{r download-annotations, eval = FALSE}
 url <- "https://data.soybase.org/Glycine/max/annotations/Wm82.gnm1.ann1.DvBy/glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz"
@@ -444,6 +475,10 @@ if (!file.exists(dest)) {
 read_lines(dest, n_max = 5)
 
 ```
+
+### Step 5.2 Find Genes Containing Significant SNPs.
+
+This chunk pulls out the list of gene names with their start and end positions and looks for significant SNPs within 50000 base pairs. Then it spits out a list of all of them from every model and trait, as well as a consolidated list of SNPs by gene.
 
 ```{r candidate-genes, eval = FALSE}
 
