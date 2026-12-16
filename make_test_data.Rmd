@@ -16,7 +16,7 @@ unique(hmp$chrom)
 # Keep the SNPs on one chromosome (every individual column is kept)
 test_hmp <- hmp %>%
   # Change "1" to match the labels printed above (e.g. "chr1")
-  filter(chrom == "1")
+  filter(chrom == "19")
  
 # Create the TestData folder
 dir.create(here("TestData"), showWarnings = FALSE)
