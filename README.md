@@ -2,7 +2,9 @@ Assignment 3: GWAS
 
 #### Dataset Setup
 
-Dataset Source: • Paper: "Genome-Wide Association Analyses Reveal the Genetic Basis of Symbiotic Nitrogen Fixation in African Soybean"\
+Dataset Source:
+
+• Paper: "Genome-Wide Association Analyses Reveal the Genetic Basis of Symbiotic Nitrogen Fixation in African Soybean"\
 • Data: Figshare Dataset
 
 Download the genotype data: "African_SNPs.hmp.text" and the phenotype data: "Phenotype_African.txt". A subset of this data is already included in the repo as "example.hmp.txt" and "example_phenotypes.txt"
@@ -11,7 +13,7 @@ Download the genotype data: "African_SNPs.hmp.text" and the phenotype data: "Phe
 
 The first thing we need is R and Rstudio. R is the language we will work in, and Rstudio is the IDE we will use to write and interact with R. R can be downloaded [here](https://cloud.r-project.org/), Rstudio is available [here](https://posit.co/products/open-source/rstudio)
 
-Once we have Rstudio open and working with R, we need to add a few more things. There are many packages available to supplement the capabilities of base R. The main one we need is rMVP which will run our GWAS. We also need tidyverse, here, and parallel, which will make our lives a little easier. Use the install.packages() function to install these dependencies into your environment.
+Once we have Rstudio open and working with R, we need to add a few more things. There are many packages available to supplement the capabilities of base R. The main one we need is "rMVP" which will run our GWAS. We also need "tidyverse" and "here" which will make our lives a little easier. Use the install.packages() function to install these dependencies into your environment. You can just uncomment them in chunk 0.
 
 ```{r install-dependencies}
 install.packages(c("rMVP","tidyverse", "here"))
@@ -131,7 +133,7 @@ manhattan_files <- list.files(  # can replace "Manhattan" with other types of fi
 ##### Chunk 4.3 is our main result: Significant SNPs identified from the data
 
 | snp | chr | position | traits | p_glm | p_mlm | p_farmcpu |
-|----|----|----|----|----|----|----|
+|-----------|-----------|-----------|-----------|-----------|-----------|-----------|
 | 39775473 | 19 | 39775473 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |
 | 39775479 | 19 | 39775479 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |
 | 39775491 | 19 | 39775491 | NDW, NDW_RDW_ratio, NDW_SDW_ratio, NN, RDW, RDWi_RDWf, SDW, SDWi_SDWf, nNDW | 4.0267991570554945e-7 | 1.4191802503543535e-6 | 4.0267991570420875e-7 |
