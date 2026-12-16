@@ -36,12 +36,15 @@ PHENOTYPE_FILE <- here("TestData", "Phenotype_African.txt")
 ANNOTATION_FILE <- here("Inputs", "glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz")
 
 # Set up directories
+INPUT_DIR <- here("Inputs")
 # Path to intermediate files
 WORK_DIR <- here("Outputs")
 # Path to results files
 RESULTS_DIR <- here("Results")
 
 # Create missing directories
+# Create the input folder if needed
+dir.create(INPUT_DIR, showWarnings = FALSE, recursive = TRUE)
 # Create the work folder if needed
 dir.create(WORK_DIR, showWarnings = FALSE, recursive = TRUE)
 # Create the results folder if needed
