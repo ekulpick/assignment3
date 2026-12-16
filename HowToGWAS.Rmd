@@ -40,34 +40,68 @@ dir.create(RESULTS_DIR, showWarnings = FALSE, recursive = TRUE)
 # Keep only SNPs with a minor allele frequency of at least this value
 MAF_MIN <- 0.05
 # Drop SNPs with more than this fraction of missing genotype calls
-MISS_MAX <- 0.10
+MISS_MAX <- 0.20
 # Number of principal components used as covariates in the GWAS
 N_PCS <- 3
 
-```
-
-If not using openBLAS, ignore this chunk.
-
-```{r}
+# Number of CPU cores to work on
 AVAILABLE_CORES <- parallel::detectCores()
 ```
 
-If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment variable to AVAILABLE_CORES
+If using openBLAS, make sure to set OPENBLAS_NUM_THREADS environment variable to the value of AVAILABLE_CORES
 
 Step 1 Preparing Inputs Step 1.1 Preparing Genotype and Phenotype Files
+```{r clean-inputs}
+# Function to remove "TGx " from phenotype file so it will agree with genotype file
+clean_ids <- function(x) {
+  x %>%                              # vector of IDs
+    str_trim() %>%                   # remove stray spaces at the start/end
+    str_remove("^TGx\\s+") %>%       # delete "TGx" plus the space after it, only at the start
+    str_replace_all("\\s+", "_")     # any other whitespace becomes "_" (a safety net)
+}
+
+# New clean file location
+PHENOTYPE_CLEAN <- here("Inputs", "Phenotype_African_clean.txt")
+
+phenotype_clean <- read_tsv(
+  PHENOTYPE_FILE,                    # original file
+  na = c("", "NA"),                  # empty cells and the text "NA" both mean missing
+  show_col_types = FALSE             # silence the column-type message
+) %>%
+  # Rename every column: anything that is not a letter/number becomes "_"
+  rename_with(~ str_replace_all(.x, "[^A-Za-z0-9]+", "_")) %>%
+  # Clean the IDs in the Sample column
+  mutate(Sample = clean_ids(Sample))
+
+# Error if two samples now share an ID
+stopifnot("Duplicate sample IDs after cleaning" = !any(duplicated(phenotype_clean$Sample)))
+
+# Read the header line of the genotype file and keep the sample names
+# (HapMap has 11 fixed columns first, so "-(1:11)" means "everything after those")
+geno_ids <- read_lines(GENOTYPE_FILE, n_max = 1) %>%
+  str_split_1("\t") %>%
+  .[-(1:11)]
+
+# Phenotype samples that are NOT in the genotype file (should print character(0))
+setdiff(phenotype_clean$Sample, geno_ids)
+
+# Save as a tab-separated file, writing missing values as "NA"
+write_tsv(phenotype_clean, PHENOTYPE_CLEAN, na = "NA")
+
+```
 
 ```{r format-inputs}
 # Define mvp.data prefix
 MVP_PREFIX <- file.path(WORK_DIR, "mvp.hmp")
 
 # Convert input files to rMVP formats
-MVP.Data(fileHMP=GENOTYPE_FILE,
-         filePhe=PHENOTYPE_FILE,
-         sep.phe="\t",
-         SNP.impute = NULL,
-         fileKin=FALSE,
-         filePC=FALSE,
-         out=file.path(MVP_PREFIX)
+MVP.Data(fileHMP=GENOTYPE_FILE,       # Set to our downloaded genotype data
+         filePhe=PHENOTYPE_CLEAN,     # Set to our cleaned data NOT 
+         sep.phe="\t",                # Our phenotypes are tab delimited
+         SNP.impute = NULL,           # We have a seperate impute step later if needed
+         fileKin=FALSE,               # We'll fins kinship later
+         filePC=FALSE,                # We'll do this later too
+         out=file.path(MVP_PREFIX)    # output files go here
          )
 ```
 
@@ -80,7 +114,7 @@ genotype <- attach.big.matrix(paste0(MVP_PREFIX, ".geno.desc"))
 snp_map <- read.table(paste0(MVP_PREFIX, ".geno.map"), header = TRUE)
 # Read the phenotype table
 phenotype <- read.table(paste0(MVP_PREFIX, ".phe"), header = TRUE)
-
+# Error out if we get mismatches
 stopifnot("Expected one genotype column per SNP in the map" =
             ncol(genotype) == nrow(snp_map))
 
@@ -90,7 +124,7 @@ dim(genotype)
 
 Step 1.3 Quality Control Step 1.3.1 Filter SNPs to MAF \<0.05 Step 1.3.2 Handle Missing Data
 
-```{r}
+```{r snp-stats}
 # Number of individuals (rows)
 n_ind <- nrow(genotype)
 
@@ -229,16 +263,23 @@ MVP.Data.Kin(
 pcs <- attach.big.matrix(paste0(GENO_PREFIX, ".pc.desc"))
 # Load the kinship matrix from disk
 kinship <- attach.big.matrix(paste0(GENO_PREFIX, ".kin.desc"))
+# Get eigenvalues for PC plot labels
+eigenvals <- eigen(kinship[], symmetric = TRUE, only.values = TRUE)$values
+
  
 # Put the first two PCs in a table for plotting
 pc_df <- tibble(PC1 = pcs[, 1], PC2 = pcs[, 2])
- 
+# Get varience explained by each PC
+var_explained <- (eigenvals / sum(eigenvals)) * 100
 # Plot PC1 against PC2 to look for population structure
 pca_plot <- ggplot(pc_df, aes(x = PC1, y = PC2)) +
   # One point per individual
   geom_point(alpha = 0.7) +
   # Axis labels
-  labs(x = "PC1", y = "PC2")
+  labs(
+    x = paste0("PC1 (", round(var_explained[1], 2), "%)"),
+    y = paste0("PC2 (", round(var_explained[2], 2), "%)")
+    )
  
 # Show the plot in the report
 pca_plot
@@ -268,26 +309,30 @@ stopifnot("Genotype columns and map rows differ" =
 
 ```{r gwas, results = "hide"}
 # Run GLM, MLM and FarmCPU and write plots and tables to the results folder
-mvp_results <- MVP(
-  phe = phenotype_gwas[, 1:2],       # individual ID + first trait (change 2 for another trait)
-  geno = genotype_gwas,              # genotype matrix
-  map = snp_map_gwas,                # SNP positions
-  K = kinship,                       # kinship matrix (random effect in MLM)
-  CV.GLM = pcs[, 1:N_PCS],           # PCs as covariates in GLM
-  CV.MLM = pcs[, 1:N_PCS],           # PCs as covariates in MLM
-  CV.FarmCPU = pcs[, 1:N_PCS],       # PCs as covariates in FarmCPU
-  method = c("GLM", "MLM", "FarmCPU"),  # models to run
-  threshold = 0.05,                  # genome-wide level, Bonferroni-adjusted by rMVP
-  ncpus = AVAILABLE_CORES,           # number of threads to use
-  file.output = TRUE,                # write plots and tables to disk
-  file.type = "jpg",                 # image format for the plots
-  dpi = 300,                         # image resolution
-  outpath = RESULTS_DIR              # folder for the outputs
-)
+mvp_results <- list()
+for(i in 2:ncol(phenotype_gwas)){
+  trait <- colnames(phenotype_gwas)[i]
+  message("Running GWAS for trait: ", trait)
+   mvp_results[[trait]] <- MVP(
+    phe = phenotype_gwas[, c(1:i)],
+    geno = genotype_gwas,              # genotype matrix
+    map = snp_map_gwas,                # SNP positions
+    K = kinship,                       # kinship matrix (random effect in MLM)
+    CV.GLM = pcs[, 1:N_PCS],           # PCs as covariates in GLM
+    CV.MLM = pcs[, 1:N_PCS],           # PCs as covariates in MLM
+    CV.FarmCPU = pcs[, 1:N_PCS],       # PCs as covariates in FarmCPU
+    method = c("GLM", "MLM", "FarmCPU"),  # models to run
+    threshold = 0.05,
+    ncpus = AVAILABLE_CORES,           # number of threads to use
+    file.output = TRUE,                # write plots and tables to disk
+    file.type = "jpg",                 # image format for the plots
+    dpi = 300,                         # image resolution
+    outpath = RESULTS_DIR              # folder for the outputs
+  )}
 ```
 
 ```{r gwas-output-files}
-# Show the objects stored in the results (check the names used in Step 3)
+# Show the objects stored in the results
 names(mvp_results)
  
 # List the files rMVP wrote (their names include the trait and model)
@@ -309,9 +354,14 @@ qq_files <- list.files(
   pattern = "QQplot.*\\.jpg$",  # file names containing "QQplot"
   full.names = TRUE             # return full paths
 )
+phe_dist <- list.files(
+  RESULTS_DIR,
+  pattern = "Dist.*\\.jpg$",
+  full.names = TRUE
+)
  
 # Display all the plots in the report
-knitr::include_graphics(c(manhattan_files, qq_files))
+knitr::include_graphics(c(manhattan_files, qq_files, phe_dist))
 ```
 
 Significant SNPs identified in the analysis.
@@ -322,31 +372,50 @@ bonferroni <- 0.05 / nrow(snp_map_gwas)
  
 # Take the p-value column (the last column) from one rMVP result matrix
 get_p <- function(results) {
-  # With one trait, the last column is the p-value
+  # Stop with a clear message instead of silently returning NULL
+  stopifnot("Result is NULL - check names(mvp_results[[1]])" = !is.null(results))
   results[, ncol(results)]
 }
  
-# Combine the SNP map and the p-values from each model
-gwas_tbl <- snp_map_gwas %>%
-  # Convert the data frame to a tibble
-  as_tibble() %>%
-  # Rename the first three columns by position
-  rename(snp = 1, chr = 2, pos = 3) %>%
-  # Add one p-value column per model
-  mutate(
-    chr = as.character(chr),                     # text, so it can join to annotations
-    p_glm = get_p(mvp_results$glm.results),      # GLM p-values
-    p_mlm = get_p(mvp_results$mlm.results),      # MLM p-values
-    p_farmcpu = get_p(mvp_results$farmcpu.results)  # FarmCPU p-values
-  )
- 
-# Keep the SNPs that pass the cutoff in at least one model
-sig_snps <- gwas_tbl %>%
-  # Significant in GLM, MLM or FarmCPU
+# Build the SNP table for ONE trait's results
+make_gwas_tbl <- function(res) {
+  snp_map_gwas %>%
+    as_tibble() %>%
+    rename(snp = 1, chr = 2, pos = 3) %>%
+    mutate(
+      chr = as.character(chr),                  # text, so it can join to annotations
+      p_glm = get_p(res$glm.results),           # GLM p-values
+      p_mlm = get_p(res$mlm.results),           # MLM p-values
+      p_farmcpu = get_p(res$farmcpu.results)    # FarmCPU p-values
+    )
+}
+
+# Run it for every trait and stack the tables, adding a "trait" column from the list names
+gwas_tbl <- map(mvp_results, make_gwas_tbl) %>%
+  list_rbind(names_to = "trait")
+# Return the smallest p-value, or NA if every value is missing (avoids min() warnings/Inf)
+min_p <- function(x) {
+  if (all(is.na(x))) NA_real_ else min(x, na.rm = TRUE)
+}
+
+# Keep the full per-trait table too, in case readers want the detail
+sig_snps_by_trait <- gwas_tbl %>%
   filter(p_glm < bonferroni | p_mlm < bonferroni | p_farmcpu < bonferroni) %>%
-  # Most significant (by MLM) first
-  arrange(p_mlm)
- 
+  arrange(trait, p_mlm)
+
+# One row per SNP: list the traits it is significant for and keep its best p-value per model
+sig_snps <- sig_snps_by_trait %>%
+  group_by(snp, chr, pos) %>%                              # one group per unique SNP
+  summarise(
+    traits = str_flatten(unique(trait), collapse = ", "),  # e.g. "nNDW, SDWf"
+    n_traits = n_distinct(trait),                          # how many traits it is significant for
+    p_glm = min_p(p_glm),                                  # strongest GLM p-value across those traits
+    p_mlm = min_p(p_mlm),                                  # strongest MLM p-value
+    p_farmcpu = min_p(p_farmcpu),                          # strongest FarmCPU p-value
+    .groups = "drop"                                       # remove the grouping afterwards
+  ) %>%
+  arrange(p_mlm)                                           # most significant (MLM) first
+
 # Save the table to the results folder
 write_csv(sig_snps, file.path(RESULTS_DIR, "significant_snps.csv"))
  
@@ -362,12 +431,14 @@ sig_snps
 
 This chunk has `eval = FALSE` because it needs an annotation file. Set `ANNOTATION_FILE` to the GFF file from the Figshare project or the literature before running it.
 
-```{r download-annotations, Eval = FALSE}
-# Download annotation file
+```{r download-annotations, eval = FALSE}
 url <- "https://data.soybase.org/Glycine/max/annotations/Wm82.gnm1.ann1.DvBy/glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz"
 dest <- here("Inputs", "glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz")
 
-download.file(url, destfile = dest, mode = "wb")
+# Only download if we don't already have the file
+if (!file.exists(dest)) {
+  download.file(url, destfile = dest, mode = "wb")
+}
 
 # Confirm the first lines start with ##gff-version 3
 read_lines(dest, n_max = 5)
@@ -378,36 +449,65 @@ read_lines(dest, n_max = 5)
 
 # Distance either side of a gene to search (base pairs); base this on LD decay
 WINDOW_BP <- 50000
- 
+
 # Read the annotation file
-genes <- read_tsv(
+genes_raw <- read_tsv(
   ANNOTATION_FILE,                 # path to the GFF3 file
   comment = "#",                   # skip header lines starting with #
   col_names = c("chr", "source", "type", "start", "end",
                 "score", "strand", "phase", "attributes"),  # standard GFF3 columns
   col_types = cols(.default = "c") # read everything as text first
-) %>%
+)
+
+# Look at how the annotation names its chromosomes
+genes_raw %>% distinct(chr) %>% head(25)
+
+genes <- genes_raw %>%
   # Keep only gene features
   filter(type == "gene") %>%
-  # Convert positions to numbers and add the search window around each gene
   mutate(
+    # Pull the number off names like "Gm01" or "glyma.Wm82.gnm1.Gm01",
+    # then drop the leading zero so "01" becomes "1" like in the SNP file
+    chr = str_match(chr, "(?:Gm|Chr)(\\d+)$")[, 2] %>% as.integer() %>% as.character(),
     start = as.numeric(start),                  # gene start as a number
     end = as.numeric(end),                      # gene end as a number
     window_start = start - WINDOW_BP,           # window start
     window_end = end + WINDOW_BP,               # window end
     gene_id = str_extract(attributes, "(?<=ID=)[^;]+")  # text after ID= up to ;
-  )
+  ) %>%
+  # Drop genes on unplaced scaffolds (their chr is now NA)
+  filter(!is.na(chr))
+
+# Should show chromosomes 1 to 20
+genes %>% count(chr)
  
 # Match each significant SNP to genes whose window contains it
 candidates <- sig_snps %>%
   # Join on same chromosome and SNP position inside the gene window
   inner_join(genes, by = join_by(chr, between(pos, window_start, window_end))) %>%
   # Keep the useful columns
-  select(snp, chr, pos, p_mlm, p_farmcpu, gene_id, start, end)
+  select(snp, chr, pos, traits, n_traits, p_mlm, p_farmcpu, gene_id, start, end)
  
 # Save the candidate gene table
-write_csv(candidates, file.path(RESULTS_DIR, "candidate_genes.csv"))
+write_csv(candidates, file.path(RESULTS_DIR, "candidates_and_genes.csv"))
  
 # Show the table in the report
 candidates
+
+candidates_by_gene <- candidates %>%
+  arrange(p_mlm) %>%                                   # strongest SNPs first within each gene
+  group_by(gene_id, chr, start, end) %>%               # one group per gene
+  summarise(
+    n_snps = n_distinct(snp),                          # how many significant SNPs fall in its window
+    lead_snp = first(snp),                             # the most significant one (data is sorted)
+    best_p_mlm = first(p_mlm),                         # its MLM p-value
+    traits = str_flatten(sort(unique(unlist(str_split(traits, ", ")))), ", "),  # split, de-duplicate, rejoin
+    .groups = "drop"
+  ) %>%
+  arrange(best_p_mlm)
+write_csv(candidates_by_gene, file.path(RESULTS_DIR, "candidates_by_genes.csv"))
+ 
+# Show the table in the report
+candidates_by_gene
+
 ```

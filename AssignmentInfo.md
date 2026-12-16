@@ -14,8 +14,7 @@ Students will create a comprehensive, step-by-step walkthrough for conducting a 
 
 \### Instructions:
 
-\#### 1. Dataset Setup: o Access the data:\
-▪ Figshare Project.\
+\#### 1. Dataset Setup: o Access the [data:\\](data:\){.uri} ▪ Figshare Project.\
 o Download genotype data and phenotype data.\
 o Include a small subset of the dataset as "test data" (e.g., one specific phenotype, or data for a one specific chromosome).\
 \#### 2. Tools and Environment Setup: o Document the installation process for the following:\

@@ -25,11 +25,74 @@ library(here)
 library(rMVP)
 ```
 
-\#### 3. Data Preprocessing:
+#### 3. Data Preprocessing:
 
 Now that we have our R environment set up, we need to make sure our data is ready. The first chunk of our .rmd loads the packages we need, points R at our input files, and sets up directories for intermediate files and results. It also has some GWAS settings we can change, like our MAF and missing data cutoffs.\
 ▪ Formatting genotype and phenotype files.
 
-Once we\
-▪ Quality control (filter SNPs with MAF \< 0.05, handle missing data).\
-▪ Generating covariates (e.g., PCA for population structure or a kinship matrix).
+We should already have our genotype and phenotype files downloaded. Move them into the Inputs directory in the assignment3 repo and make sure the GENOTYPE_FILE and PHENOTYPE_FILE are pointed at the correct file names in that first chunk.
+
+Next, we need to get the data ready for rMVP. The provided phenotype data will not immediately work with rMVP. It has a prefix in the first column which we need to remove. The next chunk replaces the "TGx " at the beginning of each sample in the phenotype file, and compares the new list to the genotype file to see if we have any mismatches. It saves our cleaned up data as a new file and sets that to a new variable PHENOTYPE_CLEAN.
+
+Our next chunk is the first time we actually use rMVP. MVP.data takes our input files and makes the intermediate files we will use later. It puts them in the outputs folder. The next chunk loads these into matrices that we will use as input for our QC chunk.
+
+To QC our SNPs, we need to calculate our MAF and Missing rate. This chunk does this for 5000 SNPs at a time and outputs a histogram for MAF. Unnecessary memory saving for this dataset maybe, but a good habit for big datasets.
+
+Once MAF and Missing rate is calculated, the next chunk filters out the SNPs with MAF lower than our MAF_MIN variable or with missing rate larger than our MISS_MAX variable. It prints how many SNPs we kept out of the total number.
+
+If we have missing data, the next chunk uses MVP.data.impute to estimate likely values for missing data if possible. If we don't have any missing data this step is skipped.
+
+Before we can run our GWAS we need to calculate our covariates. Things like kinship and population structure will affect the results of our GWAS, so we need to account for them. This chunk calculates principle components and kinship from the genotype data. Then, it compares principle components to look for population structure.
+
+Now we are ready to run our models.
+
+#### 4. Running GWAS Analysis:
+
+o Document the step-by-step process using the rMVP package:\
+rMVP is a very capable package for doing a GWAS. Using it has 4 main steps: 1. Data Prep 2. Data Input 3. Run GWAS 4. Collect Output.
+
+1\. At minimum, we need genotype and phenotype data. MVP.data() is used to prepare that data for MVP(). Covariates like population structure and kinship should also be included so that the model can account for these relationships. We use MVP.Data.PC to analyze principle components of the genotype data which is a good proxy to account for population structure. We use MVP.Data.Kin to calculate kinship using the genotype data.
+
+2\. Once our data is prepared, MVP() still needs a way to read it. The easiest way to do that is make some more variables like this:
+
+```{r assigning-variables}
+# Use attach.mig.matrix for bigger datasets so we don't have to load the whole sataset into RAM at once
+# Read the genotype matrix
+genotype_gwas <- attach.big.matrix(paste0(GENO_PREFIX, ".geno.desc"))
+# Read the PC matrix
+pcs <- attach.big.matrix(paste0(GENO_PREFIX, ".pc.desc"))
+# Read the kinship matrix
+kinship <- attach.big.matrix(paste0(GENO_PREFIX, ".kin.desc"))
+
+
+# Read the matching SNP map
+snp_map_gwas <- read.table(paste0(GENO_PREFIX, ".geno.map"), header = TRUE)
+# Read the matching phenotype table
+phenotype_gwas <- read.table(paste0(GENO_PREFIX, ".phe"), header = TRUE)
+
+```
+
+3\. Now we can use the MVP() function to run our GWAS. Here is the recommended useage from rMVP github:
+
+```{r}
+MVP(
+    phe=phenotype,          #NA is acceptable in phenotype
+    geno=genotype,
+    map=map,
+    #K=Kinship,             #if you have pre-computed GRM, please keep there open, otherwise rMVP will compute it automatically
+    #CV.GLM=Covariates,     #if you have environmental covariates, please keep all 'CV.*' open
+    #CV.MLM=Covariates,
+    #CV.FarmCPU=Covariates,
+    nPC.GLM=5,              #if you have added PCs into covariates, please keep there closed
+    nPC.MLM=3,              #if you don't want to add PCs as covariates, please comment out the parameter instead of setting it to 0.
+    nPC.FarmCPU=3,
+    maxLine=10000,          #smaller value would reduce the memory cost
+    #ncpus=10,
+    vc.method="BRENT",      #only works for MLM
+    method.bin="static",    # "FaST-LMM", "static" (#only works for FarmCPU)
+    threshold=0.05,
+    method=c("GLM", "MLM", "FarmCPU"),
+    file.output=c("pmap", "pmap.signal", "plot", "log")
+```
+
+The [CRAN documentation](<https://cran.r-project.org/web/packages/rMVP/rMVP.pdf>) is more updated and better fleshed out.\
