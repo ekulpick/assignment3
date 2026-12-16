@@ -29,9 +29,10 @@ library(httr)
 
 # Default is set to TestData, be sure to switch to Inputs to use the larger dataset.
 # Path to genotypes, put your desired input file into the inputs folder and edit the variable to the correct directory and file name
-GENOTYPE_FILE <- here("Inputs", "African_SNPs.hmp.txt")
+GENOTYPE_FILE <- here("TestData", "African_SNPs.hmp.txt")
+
 # Path to phenotypes, put your desired phenotype file into the inputs folder and edit the variable to the correct directory and file name
-PHENOTYPE_FILE <- here("Inputs", "Phenotype_African.txt")
+PHENOTYPE_FILE <- here("TestData", "Phenotype_African.txt")
 
 
 # Path to the gene annotation file (GFF3 format), put your desired annotation file here
@@ -492,7 +493,7 @@ sig_snps
 
 I used the gene sizes in the provided genotype data to guess which assembly to use here. This chunk will download it for you if it's not downloaded already.
 
-```{r download-annotations, eval = FALSE}
+```{r download-annotations}
 url <- "https://data.soybase.org/Glycine/max/annotations/Wm82.gnm1.ann1.DvBy/glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz"
 dest <- here("Inputs", "glyma.Wm82.gnm1.ann1.DvBy.gene_models_main.gff3.gz")
 
@@ -510,7 +511,7 @@ read_lines(dest, n_max = 5)
 
 This chunk pulls out the list of gene names with their start and end positions and looks for significant SNPs within 50000 base pairs. Then it spits out a list of all of them from every model and trait, as well as a consolidated list of SNPs by gene.
 
-```{r candidate-genes, eval = FALSE}
+```{r candidate-genes}
 
 # Distance either side of a gene to search (base pairs); base this on LD decay
 WINDOW_BP <- 50000
