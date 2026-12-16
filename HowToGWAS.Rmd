@@ -18,18 +18,20 @@ knitr::opts_chunk$set(echo = TRUE)
 #install.packages("tidyverse")
 #install.packages("here")
 #install.packages("rMVP")
+#install.packages("httr")
 
 # Load packages
 library(tidyverse)
 library(here)
 library(rMVP)
+library(httr)
 
 
 # Default is set to TestData, be sure to switch to Inputs to use the larger dataset.
 # Path to genotypes, put your desired input file into the inputs folder and edit the variable to the correct directory and file name
-GENOTYPE_FILE <- here("TestData", "African_SNPs.hmp.txt")
+GENOTYPE_FILE <- here("Inputs", "African_SNPs.hmp.txt")
 # Path to phenotypes, put your desired phenotype file into the inputs folder and edit the variable to the correct directory and file name
-PHENOTYPE_FILE <- here("TestData", "Phenotype_African.txt")
+PHENOTYPE_FILE <- here("Inputs", "Phenotype_African.txt")
 
 
 # Path to the gene annotation file (GFF3 format), put your desired annotation file here
@@ -60,20 +62,31 @@ N_PCS <- 3
 
 # Number of CPU cores available to use
 AVAILABLE_CORES <- parallel::detectCores()
+```
 
+### Step 0.1 Get datasets
+
+```{r download-datasets}
 # Download datasets as needed
-phenotypeurl <- "https://figshare.com/ndownloader/files/16115900"
-phenotypedest <- here("Inputs", "Phenotype_African.txt")
-genotypeurl <- "https://figshare.com/ndownloader/files/16115897"
-genotypedest <- here("Inputs", "African_SNPs.hmp.txt")
+download_figshare <- function(file_id, dest) {
+  if (file.exists(dest) && file.size(dest) > 0) {
+    message("Already downloaded: ", basename(dest))
+    return(invisible(dest))
+  }
 
-# Only download if we don't already have the file
-if (!file.exists(phenotypedest)) {
-  download.file(phenotypeurl, destfile = phenotypedest, mode = "wb")
-} else print("Phenotypes already downloaded")
-if (!file.exists(genotypedest)) {
-  download.file(genotypeurl, destfile = genotypedest, mode = "wb")
-} else print("Genotypes already downloaded")
+  url <- paste0("https://ndownloader.figshare.com/files/", file_id)
+  res <- GET(url, write_disk(dest, overwrite = TRUE), timeout(600))
+  stop_for_status(res)
+
+  if (status_code(res) != 200 || file.size(dest) == 0) {
+    file.remove(dest)
+    stop("Got status ", status_code(res), " and no data for file ", file_id)
+  }
+  invisible(dest)
+}
+
+download_figshare(16115900, here("Inputs", "Phenotype_African.txt"))
+download_figshare(16115897, here("Inputs", "African_SNPs.hmp.txt"))
 ```
 
 ## Step 1 Preparing Inputs
